@@ -4,7 +4,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from .engine import LEVELS
 from .game import Game
-from .render import THEMES
+from .render import DEFAULT_THEME, THEMES
 
 EMPTY = "\u2800"      # невидимый символ для пустой клетки
 TARGET = "•"          # клетка, куда можно пойти
@@ -16,7 +16,7 @@ def main_menu(webapp_url: str = "") -> InlineKeyboardMarkup:
     if webapp_url:
         rows.append([InlineKeyboardButton(text="♟ Играть на доске", web_app=WebAppInfo(url=webapp_url), style="success")])
     return InlineKeyboardMarkup(inline_keyboard=rows + [
-        [InlineKeyboardButton(text="🤖 Играть с ботом в чате", callback_data="menu:bot")],
+        [InlineKeyboardButton(text="🤖 Играть с ботом в чате", callback_data="menu:bot", style="primary")],
         [InlineKeyboardButton(text="👥 Играть с человеком (скоро)", callback_data="menu:pvp")],
         [InlineKeyboardButton(text="🎨 Цвет доски", callback_data="menu:theme")],
         [InlineKeyboardButton(text="📖 Как играть", callback_data="menu:help")],
@@ -53,6 +53,8 @@ def board_keyboard(game: Game) -> InlineKeyboardMarkup:
     board = game.board
     targets = game.legal_targets(game.selected) if game.selected is not None else set()
     last = board.peek() if board.move_stack else None
+    # тёмные клетки красятся в цвет темы (Telegram умеет зелёный, синий и красный)
+    dark_style = THEMES.get(game.theme, THEMES[DEFAULT_THEME]).get("button")
 
     ranks = range(7, -1, -1) if game.player_color == chess.WHITE else range(8)
     files = range(8) if game.player_color == chess.WHITE else range(7, -1, -1)
@@ -70,7 +72,9 @@ def board_keyboard(game: Game) -> InlineKeyboardMarkup:
                 text = f"×{text}" if piece else TARGET
             elif last and sq in (last.from_square, last.to_square) and not piece:
                 text = "◦"
-            row.append(InlineKeyboardButton(text=text, callback_data=f"sq:{game.id}:{sq}"))
+            dark = (file + rank) % 2 == 0
+            extra = {"style": dark_style} if dark and dark_style else {}
+            row.append(InlineKeyboardButton(text=text, callback_data=f"sq:{game.id}:{sq}", **extra))
         rows.append(row)
 
     if game.pending_promotion:
@@ -84,7 +88,7 @@ def board_keyboard(game: Game) -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton(text="🔄 Новая игра", callback_data="menu:bot"),
                      InlineKeyboardButton(text="🏠 Меню", callback_data="menu:main")])
     else:
-        rows.append([InlineKeyboardButton(text="🏳️ Сдаться", callback_data=f"resign:{game.id}")])
+        rows.append([InlineKeyboardButton(text="🏳️ Сдаться", callback_data=f"resign:{game.id}", style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

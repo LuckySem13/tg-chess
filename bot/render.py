@@ -13,10 +13,10 @@ SIZE = SQ * 8 + MARGIN * 2
 
 # Цветовые темы доски: светлая клетка, тёмная клетка, рамка
 THEMES = {
-    "green": {"title": "🟩 Зелёная", "light": (238, 238, 210), "dark": (118, 150, 86), "frame": (49, 46, 43)},
-    "brown": {"title": "🟫 Деревянная", "light": (240, 217, 181), "dark": (181, 136, 99), "frame": (60, 45, 35)},
-    "blue": {"title": "🟦 Синяя", "light": (222, 227, 230), "dark": (115, 150, 180), "frame": (35, 45, 60)},
-    "purple": {"title": "🟪 Фиолетовая", "light": (235, 225, 245), "dark": (145, 115, 180), "frame": (45, 35, 60)},
+    "green": {"button": "success", "title": "🟩 Зелёная", "light": (238, 238, 210), "dark": (118, 150, 86), "frame": (49, 46, 43)},
+    "brown": {"button": "danger", "title": "🟫 Деревянная", "light": (240, 217, 181), "dark": (181, 136, 99), "frame": (60, 45, 35)},
+    "blue": {"button": "primary", "title": "🟦 Синяя", "light": (222, 227, 230), "dark": (115, 150, 180), "frame": (35, 45, 60)},
+    "purple": {"button": "primary", "title": "🟪 Фиолетовая", "light": (235, 225, 245), "dark": (145, 115, 180), "frame": (45, 35, 60)},
 }
 DEFAULT_THEME = "green"
 LAST_MOVE = (246, 230, 90)

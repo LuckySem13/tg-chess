@@ -24,6 +24,9 @@ if not exist ".env" (
   call :write_env
 )
 
+rem Адрес мини-приложения с цветной доской (GitHub Pages)
+if not defined WEBAPP_URL set "WEBAPP_URL=https://luckysem13.github.io/tg-chess/"
+
 echo.
 echo Бот запущен. Напишите ему /start в Telegram. Чтобы остановить, закройте это окно.
 echo.
