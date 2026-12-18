@@ -1,10 +1,19 @@
-// Шахматы в Telegram Mini App: цветная доска, игра против Stockfish прямо на устройстве.
+// Шахматы в Telegram Mini App: цветная доска, игра с ботом (Stockfish на устройстве)
+// и онлайн-игра с людьми (автоподбор и приглашения) через игровой сервер бота.
 import { Chessground } from "./chessground.min.js";
 import { Chess } from "./chess.js";
 
 const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
+
+const params = new URLSearchParams(location.search);
+const API = (params.get("api") || "").replace(/\/$/, "");
+const BOT_USERNAME = params.get("bot") || "";
+const START_PARAM = tg?.initDataUnsafe?.start_param || "";
+const JOIN_CODE = params.get("join") || (START_PARAM.startsWith("join_") ? START_PARAM.slice(5) : "");
+const START_MODE = params.get("mode") || "";
+const ONLINE_AVAILABLE = Boolean(API && tg?.initData);
 
 const THEMES = {
   green: { title: "Зелёная", light: "#eeeed2", dark: "#769656" },
@@ -30,16 +39,17 @@ const STORAGE_KEY = "tg-chess-v1";
 const $ = (id) => document.getElementById(id);
 
 // ---------- Состояние ----------
-const settings = Object.assign({ level: "medium", color: "white", theme: "green" }, load()?.settings);
+const settings = Object.assign({ level: "medium", color: "white", theme: "green", mode: "bot" }, load()?.settings);
 let chess = new Chess();
+let mode = "bot";            // "bot" или "online"
 let playerColor = "white";
 let orientation = "white";
 let finished = false;
 let engineBusy = false;
+let online = null;           // { id, opponent: {name}, opponentOnline }
 
 // ---------- Движок ----------
 let engine = null;
-let engineReady = false;
 let pendingResolve = null;
 
 function startEngine() {
@@ -52,8 +62,6 @@ function startEngine() {
   }
   engine.onmessage = (e) => {
     const line = typeof e.data === "string" ? e.data : "";
-    if (line === "uciok") engine.postMessage("isready");
-    if (line === "readyok") engineReady = true;
     if (line.startsWith("bestmove") && pendingResolve) {
       const move = line.split(" ")[1];
       const r = pendingResolve;
@@ -77,7 +85,6 @@ function engineMove(fen) {
     engine.postMessage(`setoption name Skill Level value ${lvl.skill}`);
     engine.postMessage(`position fen ${fen}`);
     engine.postMessage(lvl.depth ? `go depth ${lvl.depth} movetime ${lvl.movetime}` : `go movetime ${lvl.movetime}`);
-    // страховка, если движок не ответил
     setTimeout(() => {
       if (pendingResolve === resolve) {
         pendingResolve = null;
@@ -92,6 +99,112 @@ function randomMove() {
   if (!moves.length) return null;
   const m = moves[Math.floor(Math.random() * moves.length)];
   return m.from + m.to + (m.promotion || "");
+}
+
+// ---------- Сервер (онлайн) ----------
+let ws = null;
+let wsReady = false;
+let wsQueue = [];
+let reconnectTimer = null;
+let reconnectDelay = 1000;
+
+function connect() {
+  if (!ONLINE_AVAILABLE || ws) return;
+  const url = API.replace(/^http/, "ws") + "/ws";
+  ws = new WebSocket(url);
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: "auth", initData: tg.initData }));
+  };
+  ws.onmessage = (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    onServer(msg);
+  };
+  ws.onclose = () => {
+    ws = null;
+    wsReady = false;
+    if (mode === "online" || lobbyOpen) {
+      setStatus("Нет связи с сервером, переподключаюсь", true);
+    }
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, 15000);
+  };
+}
+
+function send(payload) {
+  if (wsReady && ws?.readyState === 1) ws.send(JSON.stringify(payload));
+  else {
+    wsQueue.push(payload);
+    connect();
+  }
+}
+
+function onServer(msg) {
+  switch (msg.type) {
+    case "auth_failed":
+      showLobbyError("Не удалось войти. Закройте доску и откройте её снова из бота.");
+      break;
+    case "idle":
+      if (!wsReady) {
+        wsReady = true;
+        reconnectDelay = 1000;
+        const q = wsQueue;
+        wsQueue = [];
+        q.forEach((p) => ws.send(JSON.stringify(p)));
+      }
+      if (mode === "online" && online && !finished) {
+        // сервер не знает про партию (например, перезапустился)
+        finished = true;
+        showResult("⚠️", "Партия прервана: сервер перезапустился.");
+        syncBoard();
+      }
+      break;
+    case "searching":
+      showLobby("search");
+      break;
+    case "invite_created":
+      showLobby("invite", msg.code);
+      break;
+    case "start":
+      if (!wsReady) {
+        wsReady = true;
+        reconnectDelay = 1000;
+        wsQueue = wsQueue.filter((p) => p.type === "move");
+      }
+      startOnlineGame(msg.game, msg.resumed);
+      break;
+    case "sync":
+      if (msg.game) loadOnlineState(msg.game);
+      break;
+    case "move":
+      if (mode !== "online") return;
+      applyServerMove(msg.uci, msg.fen);
+      break;
+    case "end":
+      if (mode !== "online") return;
+      if (msg.game) loadOnlineState(msg.game, true);
+      finishOnline(msg.result, msg.reason);
+      break;
+    case "opponent_online":
+      if (online) {
+        online.opponentOnline = msg.online;
+        renderInfo();
+        if (!msg.online && !finished) setStatus(`Соперник отключился. Ждём ${msg.timeout || 120} сек.`);
+      }
+      break;
+    case "draw_offer":
+      $("draw-banner").classList.remove("hidden");
+      haptic("warning");
+      break;
+    case "draw_declined":
+      toast("Соперник отказался от ничьей");
+      break;
+    case "error":
+      if (lobbyOpen) showLobbyError(msg.message);
+      else toast(msg.message);
+      break;
+  }
 }
 
 // ---------- Доска ----------
@@ -113,6 +226,10 @@ function legalDests() {
     dests.get(m.from).push(m.to);
   }
   return dests;
+}
+
+function myTurn() {
+  return (chess.turn() === "w" ? "white" : "black") === playerColor;
 }
 
 function syncBoard() {
@@ -142,18 +259,22 @@ function applyTheme() {
 async function onUserMove(from, to) {
   const piece = chess.get(from);
   const isPromotion = piece?.type === "p" && (to[1] === "8" || to[1] === "1");
-  let promotion;
-  if (isPromotion) {
-    promotion = await askPromotion(piece.color);
-  }
+  const promotion = isPromotion ? await askPromotion(piece.color) : undefined;
+  let move;
   try {
-    chess.move({ from, to, promotion });
+    move = chess.move({ from, to, promotion });
   } catch {
     syncBoard();
     return;
   }
   haptic("light");
-  afterMove();
+  $("draw-banner").classList.add("hidden");
+  if (mode === "online") {
+    send({ type: "move", uci: move.from + move.to + (move.promotion || "") });
+    syncBoard();
+    return;
+  }
+  afterBotGameMove();
   if (!finished) botTurn();
 }
 
@@ -163,10 +284,10 @@ async function botTurn() {
   setStatus("Бот думает", true);
   const started = Date.now();
   const uci = await engineMove(chess.fen());
-  const wait = 350 - (Date.now() - started); // маленькая пауза, чтобы ход было видно
+  const wait = 350 - (Date.now() - started);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   engineBusy = false;
-  if (finished || !uci) {
+  if (finished || mode !== "bot" || !uci) {
     syncBoard();
     return;
   }
@@ -176,10 +297,10 @@ async function botTurn() {
     const fallback = randomMove();
     if (fallback) chess.move({ from: fallback.slice(0, 2), to: fallback.slice(2, 4), promotion: fallback[4] });
   }
-  afterMove();
+  afterBotGameMove();
 }
 
-function afterMove() {
+function afterBotGameMove() {
   if (chess.isGameOver()) {
     finished = true;
     const loser = chess.turn() === "w" ? "white" : "black";
@@ -188,15 +309,18 @@ function afterMove() {
       showResult(won ? "🏆" : "😔", won ? "Мат! Вы победили!" : "Мат. Победил бот.");
       haptic(won ? "success" : "error");
     } else {
-      let reason = "ничья";
-      if (chess.isStalemate()) reason = "пат";
-      else if (chess.isInsufficientMaterial()) reason = "недостаточно фигур";
-      else if (chess.isThreefoldRepetition()) reason = "повторение позиции";
-      else if (chess.isDrawByFiftyMoves()) reason = "правило 50 ходов";
-      showResult("🤝", `Ничья: ${reason}.`);
+      showResult("🤝", `Ничья: ${drawReason()}.`);
     }
   }
   syncBoard();
+}
+
+function drawReason() {
+  if (chess.isStalemate()) return "пат";
+  if (chess.isInsufficientMaterial()) return "недостаточно фигур";
+  if (chess.isThreefoldRepetition()) return "повторение позиции";
+  if (chess.isDrawByFiftyMoves()) return "правило 50 ходов";
+  return "ничья";
 }
 
 function askPromotion(color) {
@@ -219,6 +343,132 @@ function askPromotion(color) {
   });
 }
 
+// ---------- Онлайн-партия ----------
+function loadOnlineState(game, keepFinished = false) {
+  const fresh = new Chess();
+  for (const uci of game.moves) fresh.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+  chess = fresh;
+  const opp = game.color === "white" ? game.black : game.white;
+  online = { id: game.id, opponent: opp, opponentOnline: game.opponentOnline };
+  if (!keepFinished) finished = game.finished;
+  syncBoard();
+}
+
+function startOnlineGame(game, resumed) {
+  const wasSame = mode === "online" && online?.id === game.id;
+  mode = "online";
+  engineBusy = false;
+  pendingResolve = null;
+  playerColor = game.color;
+  if (!wasSame) orientation = playerColor;
+  finished = false;
+  hideLobby();
+  $("setup").open && $("setup").close();
+  $("result").classList.add("hidden");
+  $("draw-banner").classList.add("hidden");
+  applyMode();
+  loadOnlineState(game);
+  if (!resumed && !wasSame) {
+    haptic("success");
+    toast(`Партия началась! Вы играете ${playerColor === "white" ? "белыми" : "чёрными"}.`);
+  }
+}
+
+function applyServerMove(uci, fen) {
+  if (chess.fen() === fen) return; // это наш собственный ход вернулся от сервера
+  try {
+    chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+  } catch {
+    send({ type: "hello" });
+    return;
+  }
+  if (chess.fen() !== fen) chess.load(fen);
+  $("draw-banner").classList.add("hidden");
+  haptic("light");
+  syncBoard();
+}
+
+function finishOnline(result, reason) {
+  finished = true;
+  $("draw-banner").classList.add("hidden");
+  const myWin = (result === "1-0" && playerColor === "white") || (result === "0-1" && playerColor === "black");
+  const reasons = {
+    checkmate: "мат",
+    resign: myWin ? "соперник сдался" : "вы сдались",
+    abandoned: myWin ? "соперник покинул партию" : "вы слишком долго отсутствовали",
+    agreement: "по соглашению",
+    stalemate: "пат",
+    insufficient_material: "недостаточно фигур",
+    threefold_repetition: "повторение позиции",
+    fivefold_repetition: "повторение позиции",
+    fifty_moves: "правило 50 ходов",
+    seventyfive_moves: "правило 75 ходов",
+  };
+  const why = reasons[reason] || reason;
+  if (result === "1/2-1/2") showResult("🤝", `Ничья: ${why}.`);
+  else if (myWin) {
+    showResult("🏆", `Победа! (${why})`);
+    haptic("success");
+  } else {
+    showResult("😔", `Поражение (${why}).`);
+    haptic("error");
+  }
+  syncBoard();
+}
+
+// ---------- Лобби: поиск и приглашения ----------
+let lobbyOpen = false;
+let lobbyKind = "";
+let inviteLink = "";
+
+function showLobby(kind, code) {
+  lobbyOpen = true;
+  lobbyKind = kind;
+  $("lobby").classList.remove("hidden");
+  $("lobby-spinner").classList.remove("hidden");
+  const isInvite = kind === "invite";
+  inviteLink = code ? (BOT_USERNAME ? `https://t.me/${BOT_USERNAME}?start=join_${code}` : code) : "";
+  $("lobby-title").textContent = kind === "search" ? "Ищем соперника…" : kind === "invite" ? "Ждём друга…" : "Подключение…";
+  $("lobby-hint").textContent = kind === "search"
+    ? "Партия начнётся, как только найдётся игрок."
+    : isInvite ? "Отправьте ссылку другу. Партия начнётся, когда он её откроет. Доску можно закрыть, я пришлю сообщение." : "";
+  $("invite-link").textContent = inviteLink;
+  $("invite-link").classList.toggle("hidden", !isInvite || !inviteLink);
+  $("invite-share").classList.toggle("hidden", !isInvite || !inviteLink);
+  $("invite-copy").classList.toggle("hidden", !isInvite || !inviteLink);
+}
+
+function showLobbyError(text) {
+  showLobby("error");
+  $("lobby-spinner").classList.add("hidden");
+  $("lobby-title").textContent = "😕 " + text;
+}
+
+function hideLobby() {
+  lobbyOpen = false;
+  $("lobby").classList.add("hidden");
+}
+
+$("lobby-cancel").onclick = () => {
+  if (lobbyKind === "search" || lobbyKind === "invite") send({ type: "cancel" });
+  hideLobby();
+  openSetup();
+};
+$("invite-share").onclick = () => {
+  const text = "Сыграем в шахматы? ♟ Жми на ссылку, чтобы начать партию со мной.";
+  const url = `https://t.me/share/url?url=${encodeURIComponent(inviteLink)}&text=${encodeURIComponent(text)}`;
+  if (tg?.openTelegramLink) tg.openTelegramLink(url);
+  else window.open(url, "_blank");
+};
+$("invite-copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(inviteLink);
+    toast("Ссылка скопирована");
+  } catch {
+    toast("Выделите ссылку и скопируйте её");
+  }
+};
+
 // ---------- Интерфейс ----------
 function setStatus(text, thinking = false) {
   const el = $("status");
@@ -226,23 +476,41 @@ function setStatus(text, thinking = false) {
   el.classList.toggle("thinking", thinking);
 }
 
+let toastTimer = null;
+function toast(text) {
+  setStatus(text);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => renderInfo(), 2500);
+}
+
+function applyMode() {
+  const isOnline = mode === "online";
+  $("btn-undo").classList.toggle("hidden", isOnline);
+  $("btn-draw").classList.toggle("hidden", !isOnline);
+  $("btn-new").classList.toggle("hidden", isOnline);
+  document.querySelector(".actions").classList.toggle("online", isOnline);
+  document.querySelector("#top-player .avatar").textContent = isOnline ? "👤" : "🤖";
+}
+
 function renderInfo() {
-  const lvl = LEVELS[settings.level];
-  $("top-name").textContent = `Бот (${lvl.title})`;
+  if (mode === "online" && online) {
+    const name = escapeHtml(online.opponent?.name || "Соперник");
+    $("top-name").innerHTML = `${name}<span class="dot ${online.opponentOnline ? "" : "off"}"></span>`;
+  } else {
+    $("top-name").textContent = `Бот (${LEVELS[settings.level].title})`;
+  }
   $("bottom-name").textContent = playerColor === "white" ? "Вы · белые" : "Вы · чёрные";
 
-  // взятые фигуры и перевес
   const counts = { w: { p: 8, n: 2, b: 2, r: 2, q: 1 }, b: { p: 8, n: 2, b: 2, r: 2, q: 1 } };
   for (const row of chess.board()) for (const sq of row) if (sq && sq.type !== "k") counts[sq.color][sq.type]--;
   const lost = (c) => Object.entries(counts[c]).flatMap(([t, n]) => Array(Math.max(0, n)).fill(GLYPHS[c][t])).join("");
   const material = (c) => Object.entries(counts[c]).reduce((s, [t, n]) => s + Math.max(0, n) * VALUES[t], 0);
   const me = playerColor === "white" ? "w" : "b";
-  const bot = me === "w" ? "b" : "w";
-  const diff = material(bot) - material(me); // сколько потерял бот минус сколько потерял я
-  $("bottom-captured").textContent = lost(bot) + (diff > 0 ? ` +${diff}` : "");
+  const opp = me === "w" ? "b" : "w";
+  const diff = material(opp) - material(me);
+  $("bottom-captured").textContent = lost(opp) + (diff > 0 ? ` +${diff}` : "");
   $("top-captured").textContent = lost(me) + (diff < 0 ? ` +${-diff}` : "");
 
-  // список ходов
   const hist = chess.history();
   let html = "";
   for (let i = 0; i < hist.length; i += 2) {
@@ -253,12 +521,18 @@ function renderInfo() {
 
   $("btn-undo").disabled = finished || engineBusy || hist.length < (playerColor === "white" ? 1 : 2);
   $("btn-resign").disabled = finished;
+  $("btn-draw").disabled = finished;
 
   if (!engineBusy) {
     if (finished) setStatus("Партия окончена");
-    else if (chess.inCheck()) setStatus("Шах! Ваш ход");
-    else setStatus("Ваш ход");
+    else if (mode === "online" && online && !online.opponentOnline && !myTurn()) setStatus("Соперник не в сети, ждём…");
+    else if (myTurn()) setStatus(chess.inCheck() ? "Шах! Ваш ход" : "Ваш ход");
+    else setStatus(mode === "online" ? "Ход соперника" : "Ход бота", mode === "online");
   }
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
 function showResult(icon, text) {
@@ -275,7 +549,9 @@ function haptic(kind) {
 }
 
 // ---------- Новая партия ----------
-function newGame() {
+function newBotGame() {
+  mode = "bot";
+  online = null;
   chess = new Chess();
   finished = false;
   engineBusy = false;
@@ -284,9 +560,19 @@ function newGame() {
   orientation = playerColor;
   $("result").classList.add("hidden");
   $("promotion").classList.add("hidden");
+  $("draw-banner").classList.add("hidden");
+  applyMode();
   applyTheme();
   syncBoard();
   if (playerColor === "black") botTurn();
+}
+
+function setSetupMode(m) {
+  if (m !== "bot" && !ONLINE_AVAILABLE) m = "bot";
+  settings.mode = m;
+  document.querySelectorAll(".mode").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  document.querySelectorAll(".bot-only").forEach((el) => el.classList.toggle("hidden", m !== "bot"));
+  $("start").textContent = m === "bot" ? "Играть" : m === "find" ? "Найти соперника" : "Создать приглашение";
 }
 
 function openSetup() {
@@ -301,6 +587,13 @@ function openSetup() {
       };
     }
   }
+  document.querySelectorAll(".mode").forEach((b) => {
+    b.disabled = b.dataset.mode !== "bot" && !ONLINE_AVAILABLE;
+    b.onclick = () => setSetupMode(b.dataset.mode);
+  });
+  $("online-off").classList.toggle("hidden", ONLINE_AVAILABLE);
+  setSetupMode(settings.mode || "bot");
+
   const themes = $("themes");
   themes.innerHTML = "";
   for (const [key, t] of Object.entries(THEMES)) {
@@ -311,42 +604,85 @@ function openSetup() {
     b.onclick = () => {
       settings.theme = key;
       themes.querySelectorAll(".theme").forEach((x) => x.classList.toggle("on", x === b));
-      applyTheme(); // доска на фоне сразу меняет цвет
+      applyTheme();
     };
     themes.appendChild(b);
   }
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
 }
 
-$("start").onclick = () => {
+$("start").onclick = (e) => {
+  e.preventDefault();
   $("setup").close();
-  newGame();
+  applyTheme();
+  save();
+  if (settings.mode === "find") {
+    showLobby("search");
+    send({ type: "find" });
+  } else if (settings.mode === "invite") {
+    showLobby("connecting");
+    send({ type: "invite" });
+  } else {
+    newBotGame();
+  }
 };
 $("btn-new").onclick = openSetup;
-$("result-new").onclick = openSetup;
+$("result-new").onclick = () => {
+  $("result").classList.add("hidden");
+  if (mode === "online") {
+    mode = "bot";
+    online = null;
+    applyMode();
+  }
+  openSetup();
+};
 $("btn-flip").onclick = () => {
   orientation = orientation === "white" ? "black" : "white";
   ground.set({ orientation });
 };
 $("btn-resign").onclick = () => {
   if (finished) return;
-  finished = true;
-  engineBusy = false;
-  pendingResolve = null;
-  showResult("🏳️", "Вы сдались. Победил бот.");
-  syncBoard();
+  const doResign = () => {
+    if (mode === "online") {
+      send({ type: "resign" });
+      return;
+    }
+    finished = true;
+    engineBusy = false;
+    pendingResolve = null;
+    showResult("🏳️", "Вы сдались. Победил бот.");
+    syncBoard();
+  };
+  if (tg?.showConfirm) tg.showConfirm("Сдаться?", (ok) => ok && doResign());
+  else if (confirm("Сдаться?")) doResign();
+};
+$("btn-draw").onclick = () => {
+  if (finished || mode !== "online") return;
+  send({ type: "draw_offer" });
+  toast("Предложение ничьей отправлено");
+};
+$("draw-accept").onclick = () => {
+  $("draw-banner").classList.add("hidden");
+  send({ type: "draw_answer", accept: true });
+};
+$("draw-decline").onclick = () => {
+  $("draw-banner").classList.add("hidden");
+  send({ type: "draw_answer", accept: false });
 };
 $("btn-undo").onclick = () => {
-  if (finished || engineBusy) return;
-  chess.undo(); // ход бота
-  if (chess.turn() !== (playerColor === "white" ? "w" : "b")) chess.undo(); // свой ход
+  if (finished || engineBusy || mode !== "bot") return;
+  chess.undo();
+  if (!myTurn()) chess.undo();
   syncBoard();
 };
 
-// ---------- Сохранение ----------
+// ---------- Сохранение (только игра с ботом) ----------
 function save() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, pgn: chess.pgn(), playerColor, finished }));
+    const data = { settings };
+    if (mode === "bot") Object.assign(data, { pgn: chess.pgn(), playerColor, finished });
+    else Object.assign(data, load() || {}, { settings });
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {}
 }
 function load() {
@@ -360,18 +696,36 @@ function load() {
 // ---------- Старт ----------
 startEngine();
 applyTheme();
-const saved = load();
-if (saved?.pgn && !saved.finished) {
-  try {
-    chess.loadPgn(saved.pgn);
-    playerColor = saved.playerColor || "white";
-    orientation = playerColor;
-    syncBoard();
-    if (chess.turn() !== (playerColor === "white" ? "w" : "b")) botTurn();
-  } catch {
-    openSetup();
+applyMode();
+connect(); // если идёт онлайн-партия, сервер сам её вернёт
+
+if (JOIN_CODE && ONLINE_AVAILABLE) {
+  showLobby("connecting");
+  $("lobby-title").textContent = "Подключаемся к партии…";
+  send({ type: "join", code: JOIN_CODE });
+} else if ((START_MODE === "find" || START_MODE === "invite") && ONLINE_AVAILABLE) {
+  settings.mode = START_MODE;
+  if (START_MODE === "find") {
+    showLobby("search");
+    send({ type: "find" });
+  } else {
+    showLobby("connecting");
+    send({ type: "invite" });
   }
 } else {
-  syncBoard();
-  openSetup();
+  const saved = load();
+  if (saved?.pgn && !saved.finished) {
+    try {
+      chess.loadPgn(saved.pgn);
+      playerColor = saved.playerColor || "white";
+      orientation = playerColor;
+      syncBoard();
+      if (!myTurn()) botTurn();
+    } catch {
+      openSetup();
+    }
+  } else {
+    syncBoard();
+    openSetup();
+  }
 }

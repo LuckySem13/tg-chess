@@ -20,6 +20,19 @@
     <div class="board-wrap">
       <div id="board" class="cg-wrap"></div>
       <div id="promotion" class="promotion hidden"></div>
+      <div id="lobby" class="result hidden">
+        <div class="result-card">
+          <div class="spinner" id="lobby-spinner"></div>
+          <div class="result-text" id="lobby-title">Ищем соперника…</div>
+          <div class="lobby-hint" id="lobby-hint"></div>
+          <div class="invite-link hidden" id="invite-link"></div>
+          <div class="lobby-actions">
+            <button class="btn primary hidden" id="invite-share">📨 Отправить другу</button>
+            <button class="btn hidden" id="invite-copy">📋 Скопировать ссылку</button>
+            <button class="btn" id="lobby-cancel">Отмена</button>
+          </div>
+        </div>
+      </div>
       <div id="result" class="result hidden">
         <div class="result-card">
           <div class="result-icon" id="result-icon">🏆</div>
@@ -35,9 +48,15 @@
     </header>
 
     <div class="status" id="status">Ваш ход</div>
+    <div class="banner hidden" id="draw-banner">
+      <span>🤝 Соперник предлагает ничью</span>
+      <button class="btn primary" id="draw-accept">Принять</button>
+      <button class="btn" id="draw-decline">Нет</button>
+    </div>
 
     <nav class="actions">
       <button class="btn" id="btn-undo">↩️ Отменить</button>
+      <button class="btn hidden" id="btn-draw">🤝 Ничья</button>
       <button class="btn" id="btn-flip">🔄 Перевернуть</button>
       <button class="btn" id="btn-resign">🏳️ Сдаться</button>
       <button class="btn primary" id="btn-new">♟ Новая</button>
@@ -50,7 +69,14 @@
     <form method="dialog" class="setup">
       <h2>Новая партия</h2>
 
-      <div class="field">
+      <div class="modes">
+        <button type="button" class="mode" data-mode="bot"><span>🤖</span>С ботом</button>
+        <button type="button" class="mode" data-mode="find"><span>⚡</span>Случайный соперник</button>
+        <button type="button" class="mode" data-mode="invite"><span>👥</span>Пригласить друга</button>
+      </div>
+      <div class="online-off hidden" id="online-off">Онлайн-игра заработает, когда бот будет запущен на сервере.</div>
+
+      <div class="field bot-only">
         <div class="label">Сложность</div>
         <div class="seg" data-name="level">
           <button type="button" data-value="easy">Лёгкий</button>
@@ -59,7 +85,7 @@
         </div>
       </div>
 
-      <div class="field">
+      <div class="field bot-only">
         <div class="label">Вы играете</div>
         <div class="seg" data-name="color">
           <button type="button" data-value="white">⚪ Белыми</button>

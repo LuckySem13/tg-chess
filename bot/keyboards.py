@@ -11,16 +11,28 @@ TARGET = "•"          # клетка, куда можно пойти
 FILES = "abcdefgh"
 
 
-def main_menu(webapp_url: str = "") -> InlineKeyboardMarkup:
+def main_menu(links=None) -> InlineKeyboardMarkup:
     rows = []
-    if webapp_url:
-        rows.append([InlineKeyboardButton(text="♟ Играть на доске", web_app=WebAppInfo(url=webapp_url), style="success")])
-    return InlineKeyboardMarkup(inline_keyboard=rows + [
-        [InlineKeyboardButton(text="🤖 Играть с ботом в чате", callback_data="menu:bot", style="primary")],
-        [InlineKeyboardButton(text="👥 Играть с человеком (скоро)", callback_data="menu:pvp")],
-        [InlineKeyboardButton(text="🎨 Цвет доски", callback_data="menu:theme")],
-        [InlineKeyboardButton(text="📖 Как играть", callback_data="menu:help")],
-    ])
+    app = links.app() if links else ""
+    if app:
+        rows.append([InlineKeyboardButton(text="♟ Играть на доске", web_app=WebAppInfo(url=app), style="success")])
+    if links and links.online_enabled:
+        rows.append([
+            InlineKeyboardButton(text="⚡ Найти соперника", web_app=WebAppInfo(url=links.app(mode="find")), style="primary"),
+            InlineKeyboardButton(text="👥 Позвать друга", web_app=WebAppInfo(url=links.app(mode="invite")), style="primary"),
+        ])
+    else:
+        rows.append([InlineKeyboardButton(text="👥 Играть с людьми", callback_data="menu:pvp")])
+    rows += [
+        [InlineKeyboardButton(text="🤖 Играть с ботом в чате", callback_data="menu:bot")],
+        [InlineKeyboardButton(text="🎨 Цвет доски в чате", callback_data="menu:theme"),
+         InlineKeyboardButton(text="📖 Как играть", callback_data="menu:help")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def app_button(text: str, url: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url), style="success")]])
 
 
 def theme_menu(current: str) -> InlineKeyboardMarkup:

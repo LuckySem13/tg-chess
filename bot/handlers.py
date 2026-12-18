@@ -5,7 +5,7 @@ import random
 import chess
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import BufferedInputFile, CallbackQuery, InputMediaPhoto, Message
 
 from . import keyboards as kb
@@ -16,9 +16,14 @@ from .render import THEMES, render_board
 log = logging.getLogger(__name__)
 router = Router()
 
+ONLINE_OFF = (
+    "Онлайн-игра работает, когда бот запущен на сервере (Render). "
+    "На домашнем компьютере доступна игра с ботом."
+)
+
 WELCOME = (
     "♟ <b>Шахматы</b>\n\n"
-    "Играйте против бота или (скоро) против живых соперников прямо в Telegram.\n"
+    "Играйте против бота, с друзьями или со случайным соперником прямо в Telegram.\n"
     "Выберите режим:"
 )
 
@@ -88,10 +93,43 @@ async def player_move(bot: Bot, chat_id: int, game: Game, engine: Engine, move: 
 
 # ---------- Команды ----------
 
+@router.message(CommandStart(deep_link=True))
+async def cmd_start_link(message: Message, command: CommandObject, links) -> None:
+    """Ссылка-приглашение вида t.me/bot?start=join_CODE."""
+    arg = command.args or ""
+    if arg.startswith("join_") and links.online_enabled:
+        code = arg[5:]
+        await message.answer(
+            "♟ Вас пригласили сыграть в шахматы! Нажмите кнопку, чтобы открыть доску и начать партию.",
+            reply_markup=kb.app_button("♟ Принять приглашение", links.app(join=code)),
+        )
+        return
+    await message.answer(WELCOME, reply_markup=kb.main_menu(links))
+
+
+@router.message(Command("play"))
+async def cmd_play(message: Message, links) -> None:
+    if not links.app():
+        await message.answer("Доска пока не подключена (нужен WEBAPP_URL).")
+        return
+    await message.answer("Откройте доску:", reply_markup=kb.app_button("♟ Играть на доске", links.app()))
+
+
+@router.message(Command("invite"))
+async def cmd_invite(message: Message, links) -> None:
+    if not links.online_enabled:
+        await message.answer(ONLINE_OFF)
+        return
+    await message.answer(
+        "Откройте доску, и я создам ссылку-приглашение, которую можно отправить другу:",
+        reply_markup=kb.app_button("👥 Пригласить друга", links.app(mode="invite")),
+    )
+
+
 @router.message(CommandStart())
 @router.message(Command("menu"))
-async def cmd_start(message: Message, config) -> None:
-    await message.answer(WELCOME, reply_markup=kb.main_menu(config.webapp_url))
+async def cmd_start(message: Message, links) -> None:
+    await message.answer(WELCOME, reply_markup=kb.main_menu(links))
 
 
 @router.message(Command("help"))
@@ -123,11 +161,11 @@ async def cmd_resign(message: Message, bot: Bot, store: GameStore, engine: Engin
 # ---------- Меню ----------
 
 @router.callback_query(F.data == "menu:main")
-async def cb_main(call: CallbackQuery, config) -> None:
+async def cb_main(call: CallbackQuery, links) -> None:
     if call.message.photo:
-        await call.message.answer(WELCOME, reply_markup=kb.main_menu(config.webapp_url))
+        await call.message.answer(WELCOME, reply_markup=kb.main_menu(links))
     else:
-        await call.message.edit_text(WELCOME, reply_markup=kb.main_menu(config.webapp_url))
+        await call.message.edit_text(WELCOME, reply_markup=kb.main_menu(links))
     await call.answer()
 
 
@@ -161,7 +199,7 @@ async def cb_help(call: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "menu:pvp")
 async def cb_pvp(call: CallbackQuery) -> None:
-    await call.answer("Игра с людьми появится на следующем шаге 🙂", show_alert=True)
+    await call.answer(ONLINE_OFF, show_alert=True)
 
 
 @router.callback_query(F.data == "menu:bot")
