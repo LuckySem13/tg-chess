@@ -24,6 +24,8 @@ def main_menu(links=None) -> InlineKeyboardMarkup:
     else:
         rows.append([InlineKeyboardButton(text="👥 Играть с людьми", callback_data="menu:pvp")])
     rows += [
+        [InlineKeyboardButton(text="🏆 Топ-30 игроков", web_app=WebAppInfo(url=links.app(mode="top")))
+         if links and links.online_enabled else InlineKeyboardButton(text="🏆 Топ-30 игроков", callback_data="menu:top")],
         [InlineKeyboardButton(text="🤖 Играть с ботом в чате", callback_data="menu:bot")],
         [InlineKeyboardButton(text="🎨 Цвет доски в чате", callback_data="menu:theme"),
          InlineKeyboardButton(text="📖 Как играть", callback_data="menu:help")],

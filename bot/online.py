@@ -16,6 +16,8 @@ from urllib.parse import parse_qsl
 import chess
 from aiohttp import WSMsgType, web
 
+from .storage import START_RATING, Storage
+
 log = logging.getLogger(__name__)
 
 AUTH_MAX_AGE = 24 * 3600     # initData старше суток не принимаем
@@ -57,6 +59,8 @@ class Player:
     id: int
     name: str
     sockets: set = field(default_factory=set)
+    rating: int = START_RATING
+    games: int = 0
 
     @property
     def online(self) -> bool:
@@ -94,8 +98,8 @@ class OnlineGame:
         return {
             "id": self.id,
             "color": "white" if self.color_of(for_id) == chess.WHITE else "black",
-            "white": {"id": self.white.id, "name": self.white.name},
-            "black": {"id": self.black.id, "name": self.black.name},
+            "white": {"id": self.white.id, "name": self.white.name, "rating": self.white.rating},
+            "black": {"id": self.black.id, "name": self.black.name, "rating": self.black.rating},
             "fen": self.board.fen(),
             "moves": [m.uci() for m in self.board.move_stack],
             "sans": self.sans,
@@ -114,8 +118,9 @@ class Invite:
 
 
 class Lobby:
-    def __init__(self, bot_token: str, notify=None):
+    def __init__(self, bot_token: str, notify=None, storage: Storage | None = None):
         self.bot_token = bot_token
+        self.storage = storage
         self.notify = notify  # async (user_id, text, code|None) -> None: сообщение через бота
         self.players: dict[int, Player] = {}
         self.games: dict[str, OnlineGame] = {}
@@ -159,10 +164,22 @@ class Lobby:
         game.reason = reason
         if game.abandon_task and game.abandon_task is not asyncio.current_task():
             game.abandon_task.cancel()
+        changes = {"white": None, "black": None}
+        # партию без единого хода не засчитываем в рейтинг
+        if self.storage and len(game.board.move_stack) >= 2:
+            try:
+                ws_, bs_ = await self.storage.get(game.white.id, game.white.name), await self.storage.get(game.black.id, game.black.name)
+                changes = await self.storage.record_game(ws_, bs_, result)
+                game.white.rating, game.white.games = ws_.rating, ws_.games
+                game.black.rating, game.black.games = bs_.rating, bs_.games
+            except Exception:
+                log.exception("Не удалось сохранить рейтинг")
         for p in (game.white, game.black):
             if self.active.get(p.id) == game.id:
                 self.active.pop(p.id, None)
-            await p.send({"type": "end", "result": result, "reason": reason, "game": game.snapshot(p.id)})
+            mine = changes["white"] if p.id == game.white.id else changes["black"]
+            await p.send({"type": "end", "result": result, "reason": reason, "game": game.snapshot(p.id),
+                          "ratingChange": mine, "rating": p.rating})
 
     # ----- действия игрока -----
     async def handle(self, p: Player, msg: dict, ws) -> None:
@@ -179,6 +196,8 @@ class Lobby:
                     if inv.host.id == p.id:
                         del self.invites[code]
                 await p.send({"type": "idle"})
+            elif kind == "top":
+                await self.on_top(p)
             elif kind == "invite":
                 await self.on_invite(p)
             elif kind == "join":
@@ -213,18 +232,32 @@ class Lobby:
             await ws.send_str(json.dumps({"type": "start", "game": game.snapshot(p.id), "resumed": True}, ensure_ascii=False))
             await game.opponent(p.id).send({"type": "opponent_online", "online": True})
         else:
-            await ws.send_str(json.dumps({"type": "idle", "me": {"id": p.id, "name": p.name}}, ensure_ascii=False))
+            await ws.send_str(json.dumps(
+                {"type": "idle", "me": {"id": p.id, "name": p.name, "rating": p.rating, "games": p.games}}, ensure_ascii=False
+            ))
+
+    async def on_top(self, p: Player) -> None:
+        if not self.storage:
+            await p.send({"type": "top", "players": [], "me": None})
+            return
+        top = await self.storage.top(30)
+        me = await self.storage.get(p.id, p.name)
+        rank = await self.storage.rank(p.id)
+        await p.send({"type": "top", "players": [s.public() for s in top], "me": {**me.public(), "rank": rank}})
 
     async def on_find(self, p: Player) -> None:
         if self.current_game(p.id):
             return
-        # ищем первого живого игрока в очереди
-        while self.queue:
-            other_id = self.queue.pop(0)
-            other = self.players.get(other_id)
-            if other_id != p.id and other and other.online and not self.current_game(other_id):
-                await self.start_game(other, p)
-                return
+        # убираем из очереди тех, кто ушёл, и берём соперника с самым близким рейтингом
+        self.queue = [
+            pid for pid in self.queue
+            if pid != p.id and self.players.get(pid) and self.players[pid].online and not self.current_game(pid)
+        ]
+        if self.queue:
+            other_id = min(self.queue, key=lambda pid: abs(self.players[pid].rating - p.rating))
+            self.queue.remove(other_id)
+            await self.start_game(self.players[other_id], p)
+            return
         self.queue.append(p.id)
         await p.send({"type": "searching"})
 
@@ -340,6 +373,12 @@ def setup_online(app: web.Application, lobby: Lobby) -> None:
                         await ws.close()
                         break
                     player = lobby.player(user)
+                    if lobby.storage:
+                        try:
+                            st = await lobby.storage.get(player.id, player.name)
+                            player.rating, player.games = st.rating, st.games
+                        except Exception:
+                            log.exception("Не удалось прочитать рейтинг")
                     player.sockets.add(ws)
                     await lobby.handle(player, {"type": "hello"}, ws)
                     continue

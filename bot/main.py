@@ -15,6 +15,7 @@ from .game import GameStore
 from .handlers import router
 from .links import Links
 from .online import Lobby, setup_online
+from .storage import make_storage
 
 WEBHOOK_PATH = "/webhook"
 log = logging.getLogger(__name__)
@@ -43,18 +44,21 @@ def build():
         except Exception as e:
             log.info("Не удалось отправить уведомление %s: %s", user_id, e)
 
-    lobby = Lobby(config.bot_token, notify=notify)
-    dp = Dispatcher(store=GameStore(), engine=engine, config=config, links=links, lobby=lobby)
+    storage = make_storage(config.database_url)
+    lobby = Lobby(config.bot_token, notify=notify, storage=storage)
+    dp = Dispatcher(store=GameStore(), engine=engine, config=config, links=links, lobby=lobby, ratings=storage)
     dp.include_router(router)
 
     async def on_startup(bot: Bot) -> None:
         await engine.start()
+        await storage.start()
         me = await bot.get_me()
         links.bot_username = me.username or ""
         await bot.set_my_commands([
             BotCommand(command="start", description="Главное меню"),
             BotCommand(command="play", description="Открыть доску"),
             BotCommand(command="invite", description="Пригласить друга"),
+            BotCommand(command="top", description="Топ-30 игроков"),
             BotCommand(command="new", description="Партия с ботом в чате"),
             BotCommand(command="theme", description="Цвет доски в чате"),
             BotCommand(command="resign", description="Сдаться"),

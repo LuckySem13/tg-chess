@@ -126,6 +126,36 @@ async def cmd_invite(message: Message, links) -> None:
     )
 
 
+@router.message(Command("top"))
+async def cmd_top(message: Message, ratings) -> None:
+    await message.answer(await top_text(ratings, message.from_user.id), parse_mode=None)
+
+
+@router.callback_query(F.data == "menu:top")
+async def cb_top(call: CallbackQuery, ratings) -> None:
+    await call.message.answer(await top_text(ratings, call.from_user.id), parse_mode=None)
+    await call.answer()
+
+
+async def top_text(storage, user_id: int) -> str:
+    top = await storage.top(30)
+    if not top:
+        return "🏆 Рейтинг пока пуст. Сыграйте онлайн-партию и станьте первым!"
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    lines = ["🏆 Топ-30 игроков", ""]
+    for i, s in enumerate(top, 1):
+        mark = " ← вы" if s.id == user_id else ""
+        lines.append(f"{medals.get(i, f'{i}.')} {s.name} — {s.rating} ({s.wins}/{s.draws}/{s.losses}){mark}")
+    me = await storage.get(user_id)
+    rank = await storage.rank(user_id)
+    lines.append("")
+    if rank:
+        lines.append(f"Ваш рейтинг: {me.rating}, место: {rank}. Победы/ничьи/поражения: {me.wins}/{me.draws}/{me.losses}.")
+    else:
+        lines.append(f"Ваш рейтинг: {me.rating}. Сыграйте онлайн-партию, чтобы попасть в таблицу.")
+    return "\n".join(lines)
+
+
 @router.message(CommandStart())
 @router.message(Command("menu"))
 async def cmd_start(message: Message, links) -> None:

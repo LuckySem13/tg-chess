@@ -46,7 +46,8 @@ let playerColor = "white";
 let orientation = "white";
 let finished = false;
 let engineBusy = false;
-let online = null;           // { id, opponent: {name}, opponentOnline }
+let online = null;           // { id, opponent: {name, rating}, opponentOnline }
+let me = null;               // { id, name, rating, games } — приходит от сервера
 
 // ---------- Движок ----------
 let engine = null;
@@ -146,6 +147,7 @@ function onServer(msg) {
       showLobbyError("Не удалось войти. Закройте доску и откройте её снова из бота.");
       break;
     case "idle":
+      if (msg.me) me = msg.me;
       if (!wsReady) {
         wsReady = true;
         reconnectDelay = 1000;
@@ -184,7 +186,11 @@ function onServer(msg) {
     case "end":
       if (mode !== "online") return;
       if (msg.game) loadOnlineState(msg.game, true);
-      finishOnline(msg.result, msg.reason);
+      if (me && typeof msg.rating === "number") me.rating = msg.rating;
+      finishOnline(msg.result, msg.reason, msg.ratingChange, msg.rating);
+      break;
+    case "top":
+      renderTop(msg.players || [], msg.me);
       break;
     case "opponent_online":
       if (online) {
@@ -349,6 +355,8 @@ function loadOnlineState(game, keepFinished = false) {
   for (const uci of game.moves) fresh.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
   chess = fresh;
   const opp = game.color === "white" ? game.black : game.white;
+  const mine = game.color === "white" ? game.white : game.black;
+  me = Object.assign(me || {}, { id: mine.id, name: mine.name, rating: mine.rating });
   online = { id: game.id, opponent: opp, opponentOnline: game.opponentOnline };
   if (!keepFinished) finished = game.finished;
   syncBoard();
@@ -388,7 +396,7 @@ function applyServerMove(uci, fen) {
   syncBoard();
 }
 
-function finishOnline(result, reason) {
+function finishOnline(result, reason, ratingChange, newRating) {
   finished = true;
   $("draw-banner").classList.add("hidden");
   const myWin = (result === "1-0" && playerColor === "white") || (result === "0-1" && playerColor === "black");
@@ -413,8 +421,44 @@ function finishOnline(result, reason) {
     showResult("😔", `Поражение (${why}).`);
     haptic("error");
   }
+  if (typeof ratingChange === "number" && typeof newRating === "number") {
+    const el = $("rating-change");
+    el.textContent = `Рейтинг: ${newRating} (${ratingChange >= 0 ? "+" : ""}${ratingChange})`;
+    el.className = "rating-change " + (ratingChange > 0 ? "up" : ratingChange < 0 ? "down" : "");
+  }
   syncBoard();
 }
+
+// ---------- Рейтинг ----------
+function openTop() {
+  $("top-list").innerHTML = '<li class="empty">Загрузка…</li>';
+  $("top-me").textContent = "";
+  if (!$("top").open) $("top").showModal();
+  send({ type: "top" });
+}
+
+function renderTop(players, my) {
+  const medals = { 1: "🥇", 2: "🥈", 3: "🥉" };
+  const list = $("top-list");
+  if (!players.length) {
+    list.innerHTML = '<li class="empty">Пока никого нет. Сыграйте онлайн-партию и станьте первым!</li>';
+  } else {
+    list.innerHTML = players.map((p, i) => `
+      <li class="${my && p.id === my.id ? "me" : ""}">
+        <span class="pos">${medals[i + 1] || i + 1}</span>
+        <span class="nm">${escapeHtml(p.name)}<small>${p.wins} побед · ${p.draws} ничьих · ${p.losses} поражений</small></span>
+        <span class="rt">${p.rating}</span>
+      </li>`).join("");
+  }
+  if (my) {
+    $("top-me").innerHTML = my.rank
+      ? `Ваш рейтинг: <b>${my.rating}</b> · место ${my.rank}`
+      : `Ваш рейтинг: <b>${my.rating}</b><br><small>Сыграйте онлайн-партию, чтобы попасть в таблицу</small>`;
+  }
+}
+
+$("open-top").onclick = openTop;
+$("top-close").onclick = () => $("top").close();
 
 // ---------- Лобби: поиск и приглашения ----------
 let lobbyOpen = false;
@@ -495,21 +539,23 @@ function applyMode() {
 function renderInfo() {
   if (mode === "online" && online) {
     const name = escapeHtml(online.opponent?.name || "Соперник");
-    $("top-name").innerHTML = `${name}<span class="dot ${online.opponentOnline ? "" : "off"}"></span>`;
+    const rt = online.opponent?.rating ? `<span class="rt-small">${online.opponent.rating}</span>` : "";
+    $("top-name").innerHTML = `${name}${rt}<span class="dot ${online.opponentOnline ? "" : "off"}"></span>`;
   } else {
     $("top-name").textContent = `Бот (${LEVELS[settings.level].title})`;
   }
-  $("bottom-name").textContent = playerColor === "white" ? "Вы · белые" : "Вы · чёрные";
+  const myRt = mode === "online" && me?.rating ? ` · ${me.rating}` : "";
+  $("bottom-name").textContent = (playerColor === "white" ? "Вы · белые" : "Вы · чёрные") + myRt;
 
   const counts = { w: { p: 8, n: 2, b: 2, r: 2, q: 1 }, b: { p: 8, n: 2, b: 2, r: 2, q: 1 } };
   for (const row of chess.board()) for (const sq of row) if (sq && sq.type !== "k") counts[sq.color][sq.type]--;
   const lost = (c) => Object.entries(counts[c]).flatMap(([t, n]) => Array(Math.max(0, n)).fill(GLYPHS[c][t])).join("");
   const material = (c) => Object.entries(counts[c]).reduce((s, [t, n]) => s + Math.max(0, n) * VALUES[t], 0);
-  const me = playerColor === "white" ? "w" : "b";
-  const opp = me === "w" ? "b" : "w";
-  const diff = material(opp) - material(me);
+  const mine = playerColor === "white" ? "w" : "b";
+  const opp = mine === "w" ? "b" : "w";
+  const diff = material(opp) - material(mine);
   $("bottom-captured").textContent = lost(opp) + (diff > 0 ? ` +${diff}` : "");
-  $("top-captured").textContent = lost(me) + (diff < 0 ? ` +${-diff}` : "");
+  $("top-captured").textContent = lost(mine) + (diff < 0 ? ` +${-diff}` : "");
 
   const hist = chess.history();
   let html = "";
@@ -536,6 +582,7 @@ function escapeHtml(s) {
 }
 
 function showResult(icon, text) {
+  $("rating-change").className = "rating-change hidden";
   $("result-icon").textContent = icon;
   $("result-text").textContent = text;
   $("result").classList.remove("hidden");
@@ -592,6 +639,7 @@ function openSetup() {
     b.onclick = () => setSetupMode(b.dataset.mode);
   });
   $("online-off").classList.toggle("hidden", ONLINE_AVAILABLE);
+  $("open-top").classList.toggle("hidden", !ONLINE_AVAILABLE);
   setSetupMode(settings.mode || "bot");
 
   const themes = $("themes");
@@ -703,6 +751,10 @@ if (JOIN_CODE && ONLINE_AVAILABLE) {
   showLobby("connecting");
   $("lobby-title").textContent = "Подключаемся к партии…";
   send({ type: "join", code: JOIN_CODE });
+} else if (START_MODE === "top" && ONLINE_AVAILABLE) {
+  syncBoard();
+  openSetup();
+  openTop();
 } else if ((START_MODE === "find" || START_MODE === "invite") && ONLINE_AVAILABLE) {
   settings.mode = START_MODE;
   if (START_MODE === "find") {

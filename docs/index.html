@@ -37,6 +37,7 @@
         <div class="result-card">
           <div class="result-icon" id="result-icon">🏆</div>
           <div class="result-text" id="result-text"></div>
+          <div class="rating-change hidden" id="rating-change"></div>
           <button class="btn primary" id="result-new">Новая партия</button>
         </div>
       </div>
@@ -100,7 +101,17 @@
       </div>
 
       <button class="btn primary big" id="start" value="start">Играть</button>
+      <button type="button" class="btn big hidden" id="open-top">🏆 Рейтинг игроков</button>
     </form>
+  </dialog>
+
+  <dialog id="top">
+    <div class="setup">
+      <h2>🏆 Топ-30 игроков</h2>
+      <div class="me-card" id="top-me"></div>
+      <ol class="leaders" id="top-list"><li class="empty">Загрузка…</li></ol>
+      <button class="btn big" id="top-close">Закрыть</button>
+    </div>
   </dialog>
 
   <script type="module" src="js/app.js"></script>

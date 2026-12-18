@@ -23,6 +23,7 @@ class Config:
     port: int
     webapp_url: str
     public_url: str
+    database_url: str
 
 
 def load_config() -> Config:
@@ -39,4 +40,5 @@ def load_config() -> Config:
         webapp_url=os.environ.get("WEBAPP_URL", "").strip(),
         # публичный адрес сервера для онлайн-игры (на Render совпадает с адресом webhook)
         public_url=(os.environ.get("PUBLIC_URL", "").strip() or webhook).rstrip("/"),
+        database_url=os.environ.get("DATABASE_URL", "").strip(),
     )

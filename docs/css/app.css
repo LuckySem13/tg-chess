@@ -93,3 +93,18 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #5fa04e; margin-left: 6px; }
 .dot.off { background: #888; }
 .actions.online { grid-template-columns: repeat(3, 1fr); }
+
+.me-card { background: var(--bg2); border-radius: 12px; padding: 10px 12px; font-size: 14px; text-align: center; }
+.me-card b { font-size: 20px; }
+.leaders { list-style: none; margin: 0; padding: 0; max-height: 52vh; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.leaders li { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg2); font-size: 14px; }
+.leaders li.me { outline: 2px solid var(--accent); }
+.leaders li.empty { display: block; text-align: center; color: var(--hint); }
+.leaders .pos { font-weight: 700; text-align: center; }
+.leaders .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.leaders .nm small { display: block; font-weight: 400; color: var(--hint); font-size: 11px; }
+.leaders .rt { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rating-change { font-size: 15px; font-weight: 700; margin: -6px 0 14px; }
+.rating-change.up { color: #6cc04a; }
+.rating-change.down { color: #e5534b; }
+.rt-small { color: var(--hint); font-weight: 500; margin-left: 4px; }
