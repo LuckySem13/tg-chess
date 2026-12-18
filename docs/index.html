@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Шахматы</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="css/chessground.base.css">
+  <link rel="stylesheet" href="css/chessground.brown.css">
+  <link rel="stylesheet" href="css/chessground.cburnett.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main id="app">
+    <header class="bar">
+      <div class="player" id="top-player"><span class="avatar">🤖</span><span class="name" id="top-name">Бот</span></div>
+      <div class="captured" id="top-captured"></div>
+    </header>
+
+    <div class="board-wrap">
+      <div id="board" class="cg-wrap"></div>
+      <div id="promotion" class="promotion hidden"></div>
+      <div id="result" class="result hidden">
+        <div class="result-card">
+          <div class="result-icon" id="result-icon">🏆</div>
+          <div class="result-text" id="result-text"></div>
+          <button class="btn primary" id="result-new">Новая партия</button>
+        </div>
+      </div>
+    </div>
+
+    <header class="bar">
+      <div class="player"><span class="avatar">🙂</span><span class="name" id="bottom-name">Вы</span></div>
+      <div class="captured" id="bottom-captured"></div>
+    </header>
+
+    <div class="status" id="status">Ваш ход</div>
+
+    <nav class="actions">
+      <button class="btn" id="btn-undo">↩️ Отменить</button>
+      <button class="btn" id="btn-flip">🔄 Перевернуть</button>
+      <button class="btn" id="btn-resign">🏳️ Сдаться</button>
+      <button class="btn primary" id="btn-new">♟ Новая</button>
+    </nav>
+
+    <div class="moves" id="moves"></div>
+  </main>
+
+  <dialog id="setup">
+    <form method="dialog" class="setup">
+      <h2>Новая партия</h2>
+
+      <div class="field">
+        <div class="label">Сложность</div>
+        <div class="seg" data-name="level">
+          <button type="button" data-value="easy">Лёгкий</button>
+          <button type="button" data-value="medium">Средний</button>
+          <button type="button" data-value="hard">Сложный</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label">Вы играете</div>
+        <div class="seg" data-name="color">
+          <button type="button" data-value="white">⚪ Белыми</button>
+          <button type="button" data-value="black">⚫ Чёрными</button>
+          <button type="button" data-value="random">🎲</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label">Цвет доски</div>
+        <div class="themes" id="themes"></div>
+      </div>
+
+      <button class="btn primary big" id="start" value="start">Играть</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
