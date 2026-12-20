@@ -5,7 +5,7 @@
   <title>Шахматы</title>
   <script>
     // Доска лежит в папке docs/. Сохраняем параметры, которые передаёт Telegram.
-    location.replace("docs/" + location.search + location.hash);
+    location.replace("docs/index.html" + (location.search ? location.search + "&" : "?") + "v=202612200723" + location.hash);
   </script>
 </head>
 <body><a href="docs/">Открыть шахматы</a></body>
