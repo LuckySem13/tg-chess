@@ -1,5 +1,9 @@
 """Ссылки на мини-приложение с параметрами сервера и приглашения."""
+import time
 from urllib.parse import urlencode
+
+# меняется при каждом запуске бота, чтобы Telegram не показывал старую копию доски из кэша
+VERSION = str(int(time.time()))
 
 
 class Links:
@@ -18,6 +22,7 @@ class Links:
         if self.bot_username:
             params["bot"] = self.bot_username
         params.update({k: v for k, v in extra.items() if v})
+        params["v"] = VERSION
         sep = "&" if "?" in self.webapp_url else "?"
         return self.webapp_url + (sep + urlencode(params) if params else "")
 
