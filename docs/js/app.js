@@ -558,9 +558,11 @@ function renderInfo() {
   $("top-captured").textContent = lost(mine) + (diff < 0 ? ` +${-diff}` : "");
 
   const hist = chess.history();
+  const verbose = chess.history({ verbose: true });
   let html = "";
-  for (let i = 0; i < hist.length; i += 2) {
-    html += `<span><b>${i / 2 + 1}.</b> ${hist[i]}${hist[i + 1] ? " " + hist[i + 1] : ""}</span>`;
+  for (let i = 0; i < verbose.length; i += 2) {
+    const w = verbose[i], b = verbose[i + 1];
+    html += `<div class="mv"><b>${i / 2 + 1}.</b><span>⚪ ${describeMove(w)}</span><span>${b ? "⚫ " + describeMove(b) : ""}</span></div>`;
   }
   $("moves").innerHTML = html;
   $("moves").scrollTop = $("moves").scrollHeight;
@@ -575,6 +577,23 @@ function renderInfo() {
     else if (myTurn()) setStatus(chess.inCheck() ? "Шах! Ваш ход" : "Ваш ход");
     else setStatus(mode === "online" ? "Ход соперника" : "Ход бота", mode === "online");
   }
+}
+
+// Ход по-русски: «Конь G1 → F3», «Пешка E4 × Конь D5», «Рокировка (короткая)»
+const RU_PIECES = { p: "Пешка", n: "Конь", b: "Слон", r: "Ладья", q: "Ферзь", k: "Король" };
+function describeMove(m) {
+  const sq = (s) => s.toUpperCase();
+  let text;
+  if (m.san.startsWith("O-O-O")) text = "Рокировка (длинная)";
+  else if (m.san.startsWith("O-O")) text = "Рокировка (короткая)";
+  else {
+    text = `${RU_PIECES[m.piece]} ${sq(m.from)} ${m.captured ? "×" : "→"} ${sq(m.to)}`;
+    if (m.captured) text += ` (${RU_PIECES[m.captured].toLowerCase()})`;
+    if (m.promotion) text += `, стала: ${RU_PIECES[m.promotion].toLowerCase()}`;
+  }
+  if (m.san.endsWith("#")) text += ", мат";
+  else if (m.san.endsWith("+")) text += ", шах";
+  return text;
 }
 
 function escapeHtml(s) {

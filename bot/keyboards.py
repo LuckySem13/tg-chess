@@ -106,6 +106,33 @@ def board_keyboard(game: Game) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+RU_PIECES = {chess.PAWN: "Пешка", chess.KNIGHT: "Конь", chess.BISHOP: "Слон",
+             chess.ROOK: "Ладья", chess.QUEEN: "Ферзь", chess.KING: "Король"}
+
+
+def describe_move(board: chess.Board, move: chess.Move) -> str:
+    """Ход по-русски для позиции ДО хода: «Конь G1 → F3», «Пешка E4 × D5 (конь)»."""
+    if board.is_castling(move):
+        text = "Рокировка (длинная)" if chess.square_file(move.to_square) == 2 else "Рокировка (короткая)"
+    else:
+        piece = board.piece_at(move.from_square)
+        frm, to = chess.square_name(move.from_square).upper(), chess.square_name(move.to_square).upper()
+        if board.is_capture(move):
+            victim = chess.PAWN if board.is_en_passant(move) else board.piece_at(move.to_square).piece_type
+            text = f"{RU_PIECES[piece.piece_type]} {frm} × {to} ({RU_PIECES[victim].lower()})"
+        else:
+            text = f"{RU_PIECES[piece.piece_type]} {frm} → {to}"
+        if move.promotion:
+            text += f", стала: {RU_PIECES[move.promotion].lower()}"
+    after = board.copy(stack=False)
+    after.push(move)
+    if after.is_checkmate():
+        text += ", мат"
+    elif after.is_check():
+        text += ", шах"
+    return text
+
+
 def board_caption(game: Game, engine_name: str, status: str = "") -> str:
     board = game.board
     you = "белыми ⚪" if game.player_color == chess.WHITE else "чёрными ⚫"
@@ -114,7 +141,7 @@ def board_caption(game: Game, engine_name: str, status: str = "") -> str:
         last = board.peek()
         tmp = board.copy()
         tmp.pop()
-        lines.append(f"Последний ход: {tmp.san(last)}")
+        lines.append(f"Последний ход: {describe_move(tmp, last)}")
     if game.finished:
         lines.append(game.result_text)
     elif status:
