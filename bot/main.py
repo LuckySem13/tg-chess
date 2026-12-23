@@ -105,7 +105,12 @@ async def run_polling(bot: Bot, dp: Dispatcher, lobby: Lobby, port: int) -> None
         log.info("Игровой сервер слушает порт %s", port)
     except OSError as e:
         log.warning("Игровой сервер не запущен (порт %s занят?): %s", port, e)
-    await bot.delete_webhook(drop_pending_updates=True)
+    info = await bot.get_webhook_info()
+    if info.url:
+        # бот уже работает на сервере (Render); запуск здесь отключил бы его
+        log.error("Бот уже запущен на сервере (%s). Закройте это окно: второй запуск сломает бота на сервере.", info.url)
+        await runner.cleanup()
+        return
     try:
         await dp.start_polling(bot)
     finally:
